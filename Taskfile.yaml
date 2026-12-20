@@ -1,0 +1,107 @@
+version: "3"
+
+vars:
+  CLUSTER: crossplane-db
+  CTX: kind-{{.CLUSTER}}
+  CROSSPLANE_NS: crossplane-system
+  PG_NS: postgres
+
+tasks:
+  default:
+    desc: List tasks
+    silent: true
+    cmds:
+      - task --list
+
+  # ---- Run on your PC, not the VM ----
+  push:
+    desc: Push the project to the VM over SSH (VM_HOST, VM_DIR optional)
+    cmds:
+      - ./scripts/push-to-vm.sh
+
+  # ---- Phase 1: tools, cluster, Crossplane ----
+  # First run on a fresh VM (task itself is not installed yet): ./scripts/00-install-tools.sh
+  tools:install:
+    desc: Install docker, kubectl, kind, helm and task (safe to re-run)
+    cmds:
+      - ./scripts/00-install-tools.sh
+
+  prereqs:
+    desc: Check all required tools are installed
+    cmds:
+      - ./scripts/00-check-prereqs.sh
+
+  cluster:create:
+    desc: Create the kind cluster (skipped if it exists)
+    status:
+      - kind get clusters | grep -qx {{.CLUSTER}}
+    cmds:
+      - kind create cluster --name {{.CLUSTER}} --config kind/kind-config.yaml
+      - kubectl --context {{.CTX}} wait --for=condition=Ready nodes --all --timeout=120s
+
+  cluster:delete:
+    desc: Delete the kind cluster
+    prompt: Delete the kind cluster {{.CLUSTER}}?
+    cmds:
+      - kind delete cluster --name {{.CLUSTER}}
+
+  crossplane:install:
+    desc: Install Crossplane with Helm (pin with CROSSPLANE_VERSION=x.y.z)
+    cmds:
+      - helm repo add crossplane-stable https://charts.crossplane.io/stable --force-update
+      - helm repo update
+      - >-
+        helm upgrade --install crossplane crossplane-stable/crossplane
+        --kube-context {{.CTX}}
+        --namespace {{.CROSSPLANE_NS}} --create-namespace
+        {{if .CROSSPLANE_VERSION}}--version {{.CROSSPLANE_VERSION}}{{end}}
+        --wait --timeout 5m
+      - helm --kube-context {{.CTX}} -n {{.CROSSPLANE_NS}} list --filter '^crossplane$'
+
+  crossplane:status:
+    desc: Show Crossplane pods and CRDs
+    cmds:
+      - kubectl --context {{.CTX}} -n {{.CROSSPLANE_NS}} get pods
+      - kubectl --context {{.CTX}} get crds | grep -i crossplane | head -n 20
+
+  phase1:
+    desc: Run all of phase 1 in order
+    cmds:
+      - task: prereqs
+      - task: cluster:create
+      - task: crossplane:install
+      - task: crossplane:status
+
+  # ---- Phase 2: local Postgres (plain kubectl, so tasks) ----
+  postgres:namespace:
+    desc: Create the postgres namespace
+    cmds:
+      - kubectl --context {{.CTX}} apply -f k8s/postgres/namespace.yaml
+
+  postgres:secret:
+    desc: Create the admin Secret with a random password (kept only in the cluster)
+    deps: [postgres:namespace]
+    status:
+      - kubectl --context {{.CTX}} -n {{.PG_NS}} get secret postgres-admin
+    cmds:
+      - kubectl --context {{.CTX}} -n {{.PG_NS}} create secret generic postgres-admin --from-literal=username=postgres --from-literal=password="$(openssl rand -hex 16)"
+
+  postgres:deploy:
+    desc: Deploy Postgres (namespace, secret, service, statefulset) and wait for it
+    deps: [postgres:secret]
+    cmds:
+      - kubectl --context {{.CTX}} apply -f k8s/postgres/service.yaml
+      - kubectl --context {{.CTX}} apply -f k8s/postgres/statefulset.yaml
+      - kubectl --context {{.CTX}} -n {{.PG_NS}} rollout status statefulset/postgres --timeout=180s
+
+  postgres:check:
+    desc: Prove Postgres answers queries
+    cmds:
+      - kubectl --context {{.CTX}} -n {{.PG_NS}} exec postgres-0 -- sh -c 'psql -U "$POSTGRES_USER" -tAc "select version();"'
+      - kubectl --context {{.CTX}} -n {{.PG_NS}} get pods,pvc,svc
+
+  postgres:destroy:
+    desc: Delete the postgres namespace (removes the data volume too)
+    prompt: Delete namespace {{.PG_NS}} and all Postgres data?
+    cmds:
+      - kubectl --context {{.CTX}} delete namespace {{.PG_NS}} --ignore-not-found

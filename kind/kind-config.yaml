@@ -1,0 +1,5 @@
+# The cluster name comes from the CLUSTER variable in Taskfile.yaml.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
