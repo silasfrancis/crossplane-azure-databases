@@ -5,6 +5,7 @@ vars:
   CTX: kind-{{.CLUSTER}}
   CROSSPLANE_NS: crossplane-system
   PG_NS: postgres
+  LAB_NS: db-lab
 
 tasks:
   default:
@@ -105,3 +106,66 @@ tasks:
     prompt: Delete namespace {{.PG_NS}} and all Postgres data?
     cmds:
       - kubectl --context {{.CTX}} delete namespace {{.PG_NS}} --ignore-not-found
+
+  # ---- Phase 3: provider-sql and a ProviderConfig for the local Postgres ----
+  sql:install:
+    desc: Install provider-sql and wait until it is healthy
+    cmds:
+      - kubectl --context {{.CTX}} apply -f k8s/provider-sql/provider.yaml
+      - kubectl --context {{.CTX}} wait --for=condition=Healthy provider.pkg.crossplane.io/provider-sql --timeout=300s
+
+  sql:status:
+    desc: Show provider-sql package, pods and CRDs
+    cmds:
+      - kubectl --context {{.CTX}} get providers.pkg.crossplane.io
+      - kubectl --context {{.CTX}} -n {{.CROSSPLANE_NS}} get pods
+      - kubectl --context {{.CTX}} get crds | grep -i 'sql.m.crossplane.io'
+
+  sql:explain:
+    desc: Print the installed namespaced ProviderConfig and Database schemas
+    cmds:
+      - kubectl --context {{.CTX}} explain providerconfigs.postgresql.sql.m.crossplane.io.spec --recursive
+      - kubectl --context {{.CTX}} explain databases.postgresql.sql.m.crossplane.io.spec --recursive
+
+  lab:namespace:
+    desc: Create the namespace for namespaced Crossplane resources
+    cmds:
+      - kubectl --context {{.CTX}} apply -f k8s/lab/namespace.yaml
+
+  sql:conn-secret:
+    desc: Build the provider-sql connection Secret from the Postgres admin Secret
+    deps: [lab:namespace]
+    status:
+      - kubectl --context {{.CTX}} -n {{.LAB_NS}} get secret local-postgres-conn
+    cmds:
+      - >-
+        kubectl --context {{.CTX}} -n {{.LAB_NS}} create secret generic local-postgres-conn
+        --from-literal=username=postgres
+        --from-literal=password="$(kubectl --context {{.CTX}} -n {{.PG_NS}} get secret postgres-admin -o jsonpath='{.data.password}' | base64 -d)"
+        --from-literal=endpoint=postgres.{{.PG_NS}}.svc.cluster.local
+        --from-literal=port=5432
+
+  sql:providerconfig:
+    desc: Apply the ProviderConfig that points provider-sql at the local Postgres
+    deps: [sql:conn-secret]
+    cmds:
+      - kubectl --context {{.CTX}} apply -f k8s/provider-sql/providerconfig-local.yaml
+
+  sql:test:
+    desc: Smoke test, create a Database through provider-sql and confirm it exists in Postgres
+    cmds:
+      - kubectl --context {{.CTX}} apply -f k8s/provider-sql/test-database.yaml
+      - kubectl --context {{.CTX}} -n {{.LAB_NS}} wait --for=condition=Ready databases.postgresql.sql.m.crossplane.io/demo --timeout=120s
+      - kubectl --context {{.CTX}} -n {{.PG_NS}} exec postgres-0 -- sh -c 'psql -U "$POSTGRES_USER" -tAc "select datname from pg_database where datname = '"'"'demo'"'"';"'
+
+  sql:test:clean:
+    desc: Delete the smoke test Database
+    cmds:
+      - kubectl --context {{.CTX}} delete -f k8s/provider-sql/test-database.yaml --ignore-not-found
+
+  phase3:
+    desc: Run all of phase 3 (provider, connection Secret, ProviderConfig, smoke test)
+    cmds:
+      - task: sql:install
+      - task: sql:providerconfig
+      - task: sql:test
