@@ -12,17 +12,17 @@ tasks:
   push:
     desc: Push the project to the VM (run on your PC)
     cmds:
-      - ./scripts/push-to-vm.sh
+      - bash scripts/push-to-vm.sh
 
   tools:install:
     desc: Install docker, kubectl, kind, helm and task
     cmds:
-      - ./scripts/00-install-tools.sh
+      - bash scripts/00-install-tools.sh
 
   prereqs:
     desc: Check required tools
     cmds:
-      - ./scripts/00-check-prereqs.sh
+      - bash scripts/00-check-prereqs.sh
 
   # Phase 1
   cluster:create:
@@ -117,4 +117,9 @@ tasks:
   request:verify:
     desc: Log in with the request's own credentials (REQUEST=name SSLMODE=require)
     cmds:
-      - ./scripts/verify-request.sh {{.CTX}} {{.LAB_NS}} {{default "shop" .REQUEST}} {{default "prefer" .SSLMODE}}
+      - bash scripts/verify-request.sh {{.CTX}} {{.LAB_NS}} {{default "shop" .REQUEST}} {{default "prefer" .SSLMODE}}
+
+  test:local:
+    desc: Run the local checks against a request (REQUEST=shop)
+    cmds:
+      - bash scripts/test-local.sh {{.CTX}} {{.LAB_NS}} {{default "shop" .REQUEST}}

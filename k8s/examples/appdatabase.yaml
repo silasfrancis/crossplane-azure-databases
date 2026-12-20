@@ -4,5 +4,8 @@ metadata:
   name: shop
   namespace: db-lab
 spec:
+  crossplane:
+    compositionRef:
+      name: appdatabase-postgres
   engine: postgres
   target: local-postgres
