@@ -1,7 +1,3 @@
-# Files and directories that are never pushed to the VM.
+# Files and directories that are never pushed to the test VM.
 # One pattern per line (rsync exclude syntax). A trailing / means a directory.
-.env
-*.kubeconfig
-secrets/
-*.swp
-.DS_Store
+
