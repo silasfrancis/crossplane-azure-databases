@@ -1,0 +1,8 @@
+apiVersion: db.lefrancis.org/v1alpha1
+kind: AppDatabase
+metadata:
+  name: shop
+  namespace: db-lab
+spec:
+  engine: postgres
+  target: local-postgres

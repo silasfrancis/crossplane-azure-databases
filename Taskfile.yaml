@@ -8,32 +8,25 @@ vars:
   LAB_NS: db-lab
 
 tasks:
-  default:
-    desc: List tasks
-    silent: true
-    cmds:
-      - task --list
-
-  # ---- Run on your PC, not the VM ----
+  # Scripts (each has its own task)
   push:
-    desc: Push the project to the VM over SSH (VM_HOST, VM_DIR optional)
+    desc: Push the project to the VM (run on your PC)
     cmds:
       - ./scripts/push-to-vm.sh
 
-  # ---- Phase 1: tools, cluster, Crossplane ----
-  # First run on a fresh VM (task itself is not installed yet): ./scripts/00-install-tools.sh
   tools:install:
-    desc: Install docker, kubectl, kind, helm and task (safe to re-run)
+    desc: Install docker, kubectl, kind, helm and task
     cmds:
       - ./scripts/00-install-tools.sh
 
   prereqs:
-    desc: Check all required tools are installed
+    desc: Check required tools
     cmds:
       - ./scripts/00-check-prereqs.sh
 
+  # Phase 1
   cluster:create:
-    desc: Create the kind cluster (skipped if it exists)
+    desc: Create the kind cluster
     status:
       - kind get clusters | grep -qx {{.CLUSTER}}
     cmds:
@@ -47,7 +40,7 @@ tasks:
       - kind delete cluster --name {{.CLUSTER}}
 
   crossplane:install:
-    desc: Install Crossplane with Helm (pin with CROSSPLANE_VERSION=x.y.z)
+    desc: Install Crossplane (pin with CROSSPLANE_VERSION=x.y.z)
     cmds:
       - helm repo add crossplane-stable https://charts.crossplane.io/stable --force-update
       - helm repo update
@@ -57,115 +50,71 @@ tasks:
         --namespace {{.CROSSPLANE_NS}} --create-namespace
         {{if .CROSSPLANE_VERSION}}--version {{.CROSSPLANE_VERSION}}{{end}}
         --wait --timeout 5m
-      - helm --kube-context {{.CTX}} -n {{.CROSSPLANE_NS}} list --filter '^crossplane$'
 
-  crossplane:status:
-    desc: Show Crossplane pods and CRDs
-    cmds:
-      - kubectl --context {{.CTX}} -n {{.CROSSPLANE_NS}} get pods
-      - kubectl --context {{.CTX}} get crds | grep -i crossplane | head -n 20
-
-  phase1:
-    desc: Run all of phase 1 in order
-    cmds:
-      - task: prereqs
-      - task: cluster:create
-      - task: crossplane:install
-      - task: crossplane:status
-
-  # ---- Phase 2: local Postgres (plain kubectl, so tasks) ----
-  postgres:namespace:
-    desc: Create the postgres namespace
+  # Phase 2
+  postgres:deploy:
+    desc: Deploy local Postgres
     cmds:
       - kubectl --context {{.CTX}} apply -f k8s/postgres/namespace.yaml
-
-  postgres:secret:
-    desc: Create the admin Secret with a random password (kept only in the cluster)
-    deps: [postgres:namespace]
-    status:
-      - kubectl --context {{.CTX}} -n {{.PG_NS}} get secret postgres-admin
-    cmds:
-      - kubectl --context {{.CTX}} -n {{.PG_NS}} create secret generic postgres-admin --from-literal=username=postgres --from-literal=password="$(openssl rand -hex 16)"
-
-  postgres:deploy:
-    desc: Deploy Postgres (namespace, secret, service, statefulset) and wait for it
-    deps: [postgres:secret]
-    cmds:
-      - kubectl --context {{.CTX}} apply -f k8s/postgres/service.yaml
-      - kubectl --context {{.CTX}} apply -f k8s/postgres/statefulset.yaml
+      - >-
+        kubectl --context {{.CTX}} -n {{.PG_NS}} get secret postgres-admin ||
+        kubectl --context {{.CTX}} -n {{.PG_NS}} create secret generic postgres-admin
+        --from-literal=username=postgres --from-literal=password="$(openssl rand -hex 16)"
+      - kubectl --context {{.CTX}} apply -f k8s/postgres/service.yaml -f k8s/postgres/statefulset.yaml
       - kubectl --context {{.CTX}} -n {{.PG_NS}} rollout status statefulset/postgres --timeout=180s
 
-  postgres:check:
-    desc: Prove Postgres answers queries
-    cmds:
-      - kubectl --context {{.CTX}} -n {{.PG_NS}} exec postgres-0 -- sh -c 'psql -U "$POSTGRES_USER" -tAc "select version();"'
-      - kubectl --context {{.CTX}} -n {{.PG_NS}} get pods,pvc,svc
-
   postgres:destroy:
-    desc: Delete the postgres namespace (removes the data volume too)
+    desc: Delete local Postgres and its data
     prompt: Delete namespace {{.PG_NS}} and all Postgres data?
     cmds:
       - kubectl --context {{.CTX}} delete namespace {{.PG_NS}} --ignore-not-found
 
-  # ---- Phase 3: provider-sql and a ProviderConfig for the local Postgres ----
+  # Phase 3
   sql:install:
-    desc: Install provider-sql and wait until it is healthy
+    desc: Install provider-sql
     cmds:
       - kubectl --context {{.CTX}} apply -f k8s/provider-sql/provider.yaml
       - kubectl --context {{.CTX}} wait --for=condition=Healthy provider.pkg.crossplane.io/provider-sql --timeout=300s
 
-  sql:status:
-    desc: Show provider-sql package, pods and CRDs
-    cmds:
-      - kubectl --context {{.CTX}} get providers.pkg.crossplane.io
-      - kubectl --context {{.CTX}} -n {{.CROSSPLANE_NS}} get pods
-      - kubectl --context {{.CTX}} get crds | grep -i 'sql.m.crossplane.io'
-
-  sql:explain:
-    desc: Print the installed namespaced ProviderConfig and Database schemas
-    cmds:
-      - kubectl --context {{.CTX}} explain providerconfigs.postgresql.sql.m.crossplane.io.spec --recursive
-      - kubectl --context {{.CTX}} explain databases.postgresql.sql.m.crossplane.io.spec --recursive
-
-  lab:namespace:
-    desc: Create the namespace for namespaced Crossplane resources
+  sql:providerconfig:
+    desc: Connect provider-sql to the local Postgres
     cmds:
       - kubectl --context {{.CTX}} apply -f k8s/lab/namespace.yaml
-
-  sql:conn-secret:
-    desc: Build the provider-sql connection Secret from the Postgres admin Secret
-    deps: [lab:namespace]
-    status:
-      - kubectl --context {{.CTX}} -n {{.LAB_NS}} get secret local-postgres-conn
-    cmds:
       - >-
+        kubectl --context {{.CTX}} -n {{.LAB_NS}} get secret local-postgres-conn ||
         kubectl --context {{.CTX}} -n {{.LAB_NS}} create secret generic local-postgres-conn
         --from-literal=username=postgres
         --from-literal=password="$(kubectl --context {{.CTX}} -n {{.PG_NS}} get secret postgres-admin -o jsonpath='{.data.password}' | base64 -d)"
         --from-literal=endpoint=postgres.{{.PG_NS}}.svc.cluster.local
         --from-literal=port=5432
-
-  sql:providerconfig:
-    desc: Apply the ProviderConfig that points provider-sql at the local Postgres
-    deps: [sql:conn-secret]
-    cmds:
       - kubectl --context {{.CTX}} apply -f k8s/provider-sql/providerconfig-local.yaml
 
-  sql:test:
-    desc: Smoke test, create a Database through provider-sql and confirm it exists in Postgres
+  # Phase 4
+  api:install:
+    desc: Install the functions, the AppDatabase API and its composition
     cmds:
-      - kubectl --context {{.CTX}} apply -f k8s/provider-sql/test-database.yaml
-      - kubectl --context {{.CTX}} -n {{.LAB_NS}} wait --for=condition=Ready databases.postgresql.sql.m.crossplane.io/demo --timeout=120s
-      - kubectl --context {{.CTX}} -n {{.PG_NS}} exec postgres-0 -- sh -c 'psql -U "$POSTGRES_USER" -tAc "select datname from pg_database where datname = '"'"'demo'"'"';"'
+      - kubectl --context {{.CTX}} apply -f k8s/functions/functions.yaml
+      - kubectl --context {{.CTX}} wait --for=condition=Healthy function.pkg.crossplane.io --all --timeout=300s
+      - kubectl --context {{.CTX}} apply -f k8s/api/xrd.yaml
+      - kubectl --context {{.CTX}} wait --for=condition=Established xrd/appdatabases.db.lefrancis.org --timeout=120s
+      - kubectl --context {{.CTX}} apply -f k8s/api/composition-postgres.yaml
 
-  sql:test:clean:
-    desc: Delete the smoke test Database
+  request:apply:
+    desc: Submit the example AppDatabase request
     cmds:
-      - kubectl --context {{.CTX}} delete -f k8s/provider-sql/test-database.yaml --ignore-not-found
+      - kubectl --context {{.CTX}} apply -f k8s/examples/appdatabase.yaml
 
-  phase3:
-    desc: Run all of phase 3 (provider, connection Secret, ProviderConfig, smoke test)
+  request:status:
+    desc: Show the request, its resources and the credentials Secret
     cmds:
-      - task: sql:install
-      - task: sql:providerconfig
-      - task: sql:test
+      - kubectl --context {{.CTX}} -n {{.LAB_NS}} get appdatabases.db.lefrancis.org,managed,secrets
+
+  request:secret:
+    desc: Show the keys and values in a credentials Secret (SECRET=name)
+    cmds:
+      - kubectl --context {{.CTX}} -n {{.LAB_NS}} get secret {{default "shop-credentials" .SECRET}} -o json | jq '.data | map_values(@base64d)'
+
+  request:verify:
+    desc: Log in with the request's own credentials (REQUEST=name SSLMODE=require)
+    cmds:
+      - ./scripts/verify-request.sh {{.CTX}} {{.LAB_NS}} {{default "shop" .REQUEST}} {{default "prefer" .SSLMODE}}

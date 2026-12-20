@@ -1,0 +1,40 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: appdatabases.db.lefrancis.org
+spec:
+  scope: Namespaced
+  group: db.lefrancis.org
+  names:
+    kind: AppDatabase
+    plural: appdatabases
+  defaultCompositionRef:
+    name: appdatabase-postgres
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                engine:
+                  type: string
+                  enum: [postgres]
+                  default: postgres
+                target:
+                  type: string
+                  description: Name of the ProviderConfig (in the request's namespace) for the server to use.
+                  default: local-postgres
+            status:
+              type: object
+              properties:
+                databaseName:
+                  type: string
+                username:
+                  type: string
+                secretName:
+                  type: string
