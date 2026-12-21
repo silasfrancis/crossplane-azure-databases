@@ -73,7 +73,7 @@ tasks:
   sql:install:
     desc: Install provider-sql
     cmds:
-      - kubectl --context {{.CTX}} apply -f k8s/provider-sql/provider.yaml
+      - kubectl --context {{.CTX}} apply -f k8s/providers/provider-sql/provider.yaml
       - kubectl --context {{.CTX}} wait --for=condition=Healthy provider.pkg.crossplane.io/provider-sql --timeout=300s
 
   sql:providerconfig:
@@ -87,7 +87,7 @@ tasks:
         --from-literal=password="$(kubectl --context {{.CTX}} -n {{.PG_NS}} get secret postgres-admin -o jsonpath='{.data.password}' | base64 -d)"
         --from-literal=endpoint=postgres.{{.PG_NS}}.svc.cluster.local
         --from-literal=port=5432
-      - kubectl --context {{.CTX}} apply -f k8s/provider-sql/providerconfig-local.yaml
+      - kubectl --context {{.CTX}} apply -f k8s/providers/provider-sql/providerconfig-local.yaml
 
   # Phase 4
   api:install:
@@ -102,7 +102,7 @@ tasks:
   request:apply:
     desc: Submit the example AppDatabase request
     cmds:
-      - kubectl --context {{.CTX}} apply -f k8s/examples/appdatabase.yaml
+      - kubectl --context {{.CTX}} apply -f k8s/composite-resources/appdatabase.yaml
 
   request:status:
     desc: Show the request, its resources and the credentials Secret
@@ -123,3 +123,49 @@ tasks:
     desc: Run the local checks against a request (REQUEST=shop)
     cmds:
       - bash scripts/test-local.sh {{.CTX}} {{.LAB_NS}} {{default "shop" .REQUEST}}
+
+  # Phase 6
+  azure:install:
+    desc: Install the Azure PostgreSQL, MySQL, SQL and network providers
+    cmds:
+      - kubectl --context {{.CTX}} apply -f k8s/providers/azure/providers.yaml
+      - kubectl --context {{.CTX}} wait --for=condition=Healthy provider.pkg.crossplane.io --all --timeout=600s
+
+  azure:credentials:
+    desc: Store secrets/credentials.json as a Secret and connect the Azure providers
+    cmds:
+      - kubectl --context {{.CTX}} apply -f k8s/lab/namespace.yaml
+      - >-
+        kubectl --context {{.CTX}} -n {{.LAB_NS}} create secret generic azure-credentials
+        --from-file=credentials=secrets/credentials.json --dry-run=client -o yaml
+        | kubectl --context {{.CTX}} apply -f -
+      - kubectl --context {{.CTX}} apply -f k8s/providers/azure/providerconfig.yaml
+
+  server:api:
+    desc: Install the DatabaseServer API and its Azure composition
+    cmds:
+      - kubectl --context {{.CTX}} apply -f k8s/api/xrd-server.yaml
+      - kubectl --context {{.CTX}} wait --for=condition=Established xrd/databaseservers.db.lefrancis.org --timeout=120s
+      - kubectl --context {{.CTX}} apply -f k8s/api/composition-server-azure.yaml
+
+  server:secret:
+    desc: Create the admin password Secret for a server (NAME=lefrancis-pg)
+    requires:
+      vars: [NAME]
+    cmds:
+      - >-
+        kubectl --context {{.CTX}} -n {{.LAB_NS}} get secret {{.NAME}}-admin ||
+        kubectl --context {{.CTX}} -n {{.LAB_NS}} create secret generic {{.NAME}}-admin
+        --from-literal=password="Aa1-$(openssl rand -hex 16)"
+
+  server:apply:
+    desc: Submit a server request (ENGINE=postgres, mysql or mssql)
+    requires:
+      vars: [ENGINE]
+    cmds:
+      - kubectl --context {{.CTX}} apply -f k8s/composite-resources/server-{{.ENGINE}}.yaml
+
+  server:status:
+    desc: Show the server requests and their Azure resources
+    cmds:
+      - kubectl --context {{.CTX}} -n {{.LAB_NS}} get databaseservers.db.lefrancis.org,managed

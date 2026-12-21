@@ -1,0 +1,16 @@
+apiVersion: db.lefrancis.org/v1alpha1
+kind: DatabaseServer
+metadata:
+  name: lefrancis-pg
+  namespace: db-lab
+spec:
+  crossplane:
+    compositionRef:
+      name: databaseserver-azure
+  engine: postgres
+  location: CHANGE_ME   # the region of your dbplane resource group, e.g. westeurope
+  resourceGroup: dbplane
+  access: public
+  firewallIP: 51.79.89.151
+  skuName: B_Standard_B1ms
+  storageGb: 32

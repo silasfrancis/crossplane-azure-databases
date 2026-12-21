@@ -1,0 +1,80 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: databaseservers.db.lefrancis.org
+spec:
+  scope: Namespaced
+  group: db.lefrancis.org
+  names:
+    kind: DatabaseServer
+    plural: databaseservers
+  defaultCompositionRef:
+    name: databaseserver-azure
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [engine, location]
+              x-kubernetes-validations:
+                - rule: "(has(self.access) && self.access == 'private') || has(self.firewallIP)"
+                  message: firewallIP is required when access is public
+              properties:
+                engine:
+                  type: string
+                  enum: [postgres, mysql, mssql]
+                  description: Which Azure database server to create.
+                location:
+                  type: string
+                  description: Azure region (use the region of the resource group).
+                resourceGroup:
+                  type: string
+                  default: dbplane
+                access:
+                  type: string
+                  enum: [public, private]
+                  default: public
+                  description: public uses one firewall rule for firewallIP. private needs the networking resources (postgres, mysql) or only turns public access off (mssql).
+                firewallIP:
+                  type: string
+                  pattern: '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+                  description: The one public IP allowed through the firewall. Required when access is public.
+                skuName:
+                  type: string
+                  default: B_Standard_B1ms
+                  description: Compute size for postgres and mysql. Ignored for mssql.
+                storageGb:
+                  type: integer
+                  default: 32
+                  description: Storage in GB for postgres and mysql. Ignored for mssql.
+                network:
+                  type: object
+                  description: Only used when access is private, for postgres and mysql. Each reference is the name (and namespace) of the Crossplane resource that created it. Without it, dbplane-<engine>-subnet and dbplane-<engine>-dns in the request's namespace are used.
+                  properties:
+                    subnetRef:
+                      type: object
+                      required: [name]
+                      properties:
+                        name:
+                          type: string
+                        namespace:
+                          type: string
+                    privateDnsZoneRef:
+                      type: object
+                      required: [name]
+                      properties:
+                        name:
+                          type: string
+                        namespace:
+                          type: string
+                serverApiVersion:
+                  type: string
+                  description: Override the API version of the server resource (default v1beta1, v1beta2 for mysql).
+                firewallApiVersion:
+                  type: string
+                  description: Override the API version of the firewall rule resource (default v1beta1).

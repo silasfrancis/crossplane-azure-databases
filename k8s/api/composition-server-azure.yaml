@@ -1,0 +1,117 @@
+# One template for all three engines. The engine decides the API group, kinds and
+# the few fields that differ. metadata.name becomes the server name (and DNS name),
+# so it must be unique across Azure. The admin password comes from the Secret
+# "<name>-admin" (key password), created by `task server:secret`.
+#   public : one firewall rule for spec.firewallIP, nothing allows all addresses.
+#   private: postgres and mysql join the subnet and private DNS zone named in
+#            spec.network; mssql only turns public access off. No firewall rule.
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: databaseserver-azure
+spec:
+  compositeTypeRef:
+    apiVersion: db.lefrancis.org/v1alpha1
+    kind: DatabaseServer
+  mode: Pipeline
+  pipeline:
+    - step: render
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $name := $xr.metadata.name }}
+            {{- $ns := $xr.metadata.namespace }}
+            {{- $e := $xr.spec.engine }}
+            {{- $mssql := eq $e "mssql" }}
+            {{- $pg := eq $e "postgres" }}
+            {{- $private := eq $xr.spec.access "private" }}
+            {{- $group := index (dict "postgres" "dbforpostgresql.azure.m.upbound.io" "mysql" "dbformysql.azure.m.upbound.io" "mssql" "sql.azure.m.upbound.io") $e }}
+            {{- $serverKind := index (dict "postgres" "FlexibleServer" "mysql" "FlexibleServer" "mssql" "MSSQLServer") $e }}
+            {{- $fwKind := index (dict "postgres" "FlexibleServerFirewallRule" "mysql" "FlexibleServerFirewallRule" "mssql" "MSSQLFirewallRule") $e }}
+            {{- $serverVer := $xr.spec.serverApiVersion | default (index (dict "postgres" "v1beta1" "mysql" "v1beta2" "mssql" "v1beta1") $e) }}
+            {{- $fwVer := $xr.spec.firewallApiVersion | default "v1beta1" }}
+            {{- $version := index (dict "postgres" "16" "mysql" "8.0.21" "mssql" "12.0") $e }}
+            {{- $sku := $xr.spec.skuName | default "B_Standard_B1ms" }}
+            {{- $gb := $xr.spec.storageGb | default 32 }}
+            {{- $subnet := dig "network" "subnetRef" "name" (printf "dbplane-%s-subnet" $e) $xr.spec }}
+            {{- $subnetNs := dig "network" "subnetRef" "namespace" $ns $xr.spec }}
+            {{- $zone := dig "network" "privateDnsZoneRef" "name" (printf "dbplane-%s-dns" $e) $xr.spec }}
+            {{- $zoneNs := dig "network" "privateDnsZoneRef" "namespace" $ns $xr.spec }}
+            ---
+            apiVersion: {{ $group }}/{{ $serverVer }}
+            kind: {{ $serverKind }}
+            metadata:
+              name: {{ $name }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: server
+            spec:
+              providerConfigRef:
+                kind: ProviderConfig
+                name: azure
+              forProvider:
+                resourceGroupName: {{ $xr.spec.resourceGroup }}
+                location: {{ $xr.spec.location }}
+                version: {{ $version | quote }}
+                administratorLogin: dbadmin
+                {{- if $mssql }}
+                administratorLoginPasswordSecretRef:
+                  name: {{ $name }}-admin
+                  key: password
+                minimumTlsVersion: "1.2"
+                publicNetworkAccessEnabled: {{ not $private }}
+                {{- else }}
+                administratorPasswordSecretRef:
+                  name: {{ $name }}-admin
+                  key: password
+                skuName: {{ $sku }}
+                {{- if $pg }}
+                storageMb: {{ mul $gb 1024 }}
+                publicNetworkAccessEnabled: {{ not $private }}
+                {{- else }}
+                storage:
+                  sizeGb: {{ $gb }}
+                {{- end }}
+                {{- if $private }}
+                delegatedSubnetIdRef:
+                  name: {{ $subnet }}
+                  namespace: {{ $subnetNs }}
+                privateDnsZoneIdRef:
+                  name: {{ $zone }}
+                  namespace: {{ $zoneNs }}
+                {{- end }}
+                {{- end }}
+            {{- if not $private }}
+            ---
+            apiVersion: {{ $group }}/{{ $fwVer }}
+            kind: {{ $fwKind }}
+            metadata:
+              name: {{ $name }}-vm
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: firewall
+            spec:
+              providerConfigRef:
+                kind: ProviderConfig
+                name: azure
+              forProvider:
+                {{- if eq $e "mysql" }}
+                resourceGroupName: {{ $xr.spec.resourceGroup }}
+                serverNameRef:
+                  name: {{ $name }}
+                {{- else }}
+                serverIdRef:
+                  name: {{ $name }}
+                {{- end }}
+                startIpAddress: {{ $xr.spec.firewallIP }}
+                endIpAddress: {{ $xr.spec.firewallIP }}
+            {{- end }}
+    - step: ready
+      functionRef:
+        name: function-auto-ready
