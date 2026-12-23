@@ -15,3 +15,8 @@ spec:
   # To use others: network.subnetRef.name and network.privateDnsZoneRef.name.
   skuName: B_Standard_B1ms
   storageGb: 32
+  network:
+    subnetRef:
+      name: dbplane-postgres-subnet
+    privateDnsZoneRef:
+      name: dbplane-postgres-dns
