@@ -1,0 +1,13 @@
+apiVersion: db.lefrancis.org/v1alpha1
+kind: DatabaseServer
+metadata:
+  name: lefrancis-mssql-private
+  namespace: db-lab
+spec:
+  crossplane:
+    compositionRef:
+      name: databaseserver-azure
+  engine: mssql
+  location: eastus2
+  resourceGroup: dbplane
+  access: private

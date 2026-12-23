@@ -2,7 +2,10 @@
 # the few fields that differ. metadata.name becomes the server name (and DNS name),
 # so it must be unique across Azure. The admin password comes from the Secret
 # "<name>-admin" (key password), created by `task server:secret`.
-#   public : one firewall rule for spec.firewallIP, nothing allows all addresses.
+#   public : one firewall rule for spec.firewallIP, nothing allows all addresses,
+#            and a provider-sql ProviderConfig named like the server, so an
+#            AppDatabase can use the server with target: <name>. It reads the
+#            Secret <name>-admin (username, password, endpoint, port).
 #   private: postgres and mysql join the subnet and private DNS zone named in
 #            spec.network; mssql only turns public access off. No firewall rule.
 apiVersion: apiextensions.crossplane.io/v1
@@ -30,15 +33,17 @@ spec:
             {{- $e := $xr.spec.engine }}
             {{- $mssql := eq $e "mssql" }}
             {{- $pg := eq $e "postgres" }}
-            {{- $private := eq $xr.spec.access "private" }}
+            {{- $public := eq $xr.spec.access "public" }}
             {{- $group := index (dict "postgres" "dbforpostgresql.azure.m.upbound.io" "mysql" "dbformysql.azure.m.upbound.io" "mssql" "sql.azure.m.upbound.io") $e }}
             {{- $serverKind := index (dict "postgres" "FlexibleServer" "mysql" "FlexibleServer" "mssql" "MSSQLServer") $e }}
             {{- $fwKind := index (dict "postgres" "FlexibleServerFirewallRule" "mysql" "FlexibleServerFirewallRule" "mssql" "MSSQLFirewallRule") $e }}
-            {{- $serverVer := $xr.spec.serverApiVersion | default (index (dict "postgres" "v1beta1" "mysql" "v1beta2" "mssql" "v1beta1") $e) }}
+            {{- $serverVer := $xr.spec.serverApiVersion | default "v1beta1" }}
             {{- $fwVer := $xr.spec.firewallApiVersion | default "v1beta1" }}
             {{- $version := index (dict "postgres" "16" "mysql" "8.0.21" "mssql" "12.0") $e }}
             {{- $sku := $xr.spec.skuName | default "B_Standard_B1ms" }}
             {{- $gb := $xr.spec.storageGb | default 32 }}
+            {{- $sqlGroup := index (dict "postgres" "postgresql.sql.m.crossplane.io" "mysql" "mysql.sql.m.crossplane.io" "mssql" "mssql.sql.m.crossplane.io") $e }}
+            {{- $source := index (dict "postgres" "PostgreSQLConnectionSecret" "mysql" "MySQLConnectionSecret" "mssql" "MSSQLConnectionSecret") $e }}
             {{- $subnet := dig "network" "subnetRef" "name" (printf "dbplane-%s-subnet" $e) $xr.spec }}
             {{- $subnetNs := dig "network" "subnetRef" "namespace" $ns $xr.spec }}
             {{- $zone := dig "network" "privateDnsZoneRef" "name" (printf "dbplane-%s-dns" $e) $xr.spec }}
@@ -65,7 +70,7 @@ spec:
                   name: {{ $name }}-admin
                   key: password
                 minimumTlsVersion: "1.2"
-                publicNetworkAccessEnabled: {{ not $private }}
+                publicNetworkAccessEnabled: {{ $public }}
                 {{- else }}
                 administratorPasswordSecretRef:
                   name: {{ $name }}-admin
@@ -73,12 +78,12 @@ spec:
                 skuName: {{ $sku }}
                 {{- if $pg }}
                 storageMb: {{ mul $gb 1024 }}
-                publicNetworkAccessEnabled: {{ not $private }}
+                publicNetworkAccessEnabled: {{ $public }}
                 {{- else }}
                 storage:
                   sizeGb: {{ $gb }}
                 {{- end }}
-                {{- if $private }}
+                {{- if not $public }}
                 delegatedSubnetIdRef:
                   name: {{ $subnet }}
                   namespace: {{ $subnetNs }}
@@ -87,7 +92,7 @@ spec:
                   namespace: {{ $zoneNs }}
                 {{- end }}
                 {{- end }}
-            {{- if not $private }}
+            {{- if $public }}
             ---
             apiVersion: {{ $group }}/{{ $fwVer }}
             kind: {{ $fwKind }}
@@ -111,6 +116,25 @@ spec:
                 {{- end }}
                 startIpAddress: {{ $xr.spec.firewallIP }}
                 endIpAddress: {{ $xr.spec.firewallIP }}
+            ---
+            apiVersion: {{ $sqlGroup }}/v1alpha1
+            kind: ProviderConfig
+            metadata:
+              name: {{ $name }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: connection
+                gotemplating.fn.crossplane.io/ready: "True"
+            spec:
+              {{- if $pg }}
+              sslMode: require
+              {{- else if eq $e "mysql" }}
+              tls: "true"
+              {{- end }}
+              credentials:
+                source: {{ $source }}
+                connectionSecretRef:
+                  name: {{ $name }}-admin
             {{- end }}
     - step: ready
       functionRef:

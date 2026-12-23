@@ -1,8 +1,0 @@
-# v0.13.0 is the first provider-sql release with Crossplane v2 (namespaced) support.
-# This is the only place the version is set. Bump it here if a newer release exists.
-apiVersion: pkg.crossplane.io/v1
-kind: Provider
-metadata:
-  name: provider-sql
-spec:
-  package: xpkg.upbound.io/crossplane-contrib/provider-sql:v0.16.2

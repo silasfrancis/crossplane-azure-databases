@@ -1,0 +1,47 @@
+# Field names checked against the installed network CRDs. The delegation service
+# names and join action are Azure values, not in the CRD, so check them if apply fails.
+# A subnet can be delegated to one service only, so postgres and mysql get one each.
+---
+apiVersion: network.azure.m.upbound.io/v1beta1
+kind: Subnet
+metadata:
+  name: dbplane-postgres-subnet
+  namespace: db-lab
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: azure
+  forProvider:
+    resourceGroupName: dbplane
+    virtualNetworkNameRef:
+      name: dbplane-vnet
+    addressPrefixes:
+      - 10.20.1.0/24
+    delegation:
+      - name: flexibleserver
+        serviceDelegation:
+          name: Microsoft.DBforPostgreSQL/flexibleServers
+          actions:
+            - Microsoft.Network/virtualNetworks/subnets/join/action
+---
+apiVersion: network.azure.m.upbound.io/v1beta1
+kind: Subnet
+metadata:
+  name: dbplane-mysql-subnet
+  namespace: db-lab
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: azure
+  forProvider:
+    resourceGroupName: dbplane
+    virtualNetworkNameRef:
+      name: dbplane-vnet
+    addressPrefixes:
+      - 10.20.2.0/24
+    delegation:
+      - name: flexibleserver
+        serviceDelegation:
+          name: Microsoft.DBforMySQL/flexibleServers
+          actions:
+            - Microsoft.Network/virtualNetworks/subnets/join/action

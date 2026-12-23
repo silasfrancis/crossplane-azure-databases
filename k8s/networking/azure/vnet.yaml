@@ -1,0 +1,18 @@
+# Checked against the installed network CRDs (provider v2.8.0).
+# Network for private postgres and mysql servers (access: private). Not used by
+# public servers. Apply with `task network:apply`. Set location to the region
+# of your dbplane resource group.
+apiVersion: network.azure.m.upbound.io/v1beta1
+kind: VirtualNetwork
+metadata:
+  name: dbplane-vnet
+  namespace: db-lab
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: azure
+  forProvider:
+    resourceGroupName: dbplane
+    location: eastus2
+    addressSpace:
+      - 10.20.0.0/16

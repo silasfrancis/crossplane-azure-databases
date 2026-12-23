@@ -1,0 +1,146 @@
+# One template for all three engines, on any server that has a ProviderConfig
+# (local or Azure). The app user has no passwordSecretRef, so provider-sql
+# generates the password and writes it to <name>-credentials.
+#   postgres: Role + Database (owner = the role)
+#   mysql   : Database + User + Grant
+#   mssql   : Database + User + Grant
+# Names inside the server come from metadata.name.
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: appdatabase
+spec:
+  compositeTypeRef:
+    apiVersion: db.lefrancis.org/v1alpha1
+    kind: AppDatabase
+  mode: Pipeline
+  pipeline:
+    - step: render
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $name := $xr.metadata.name }}
+            {{- $ns := $xr.metadata.namespace }}
+            {{- $e := $xr.spec.engine }}
+            {{- $pg := eq $e "postgres" }}
+            {{- $my := eq $e "mysql" }}
+            {{- $group := index (dict "postgres" "postgresql.sql.m.crossplane.io" "mysql" "mysql.sql.m.crossplane.io" "mssql" "mssql.sql.m.crossplane.io") $e }}
+            {{- $target := $xr.spec.target | default (printf "local-%s" $e) }}
+            {{- $db := $name }}
+            {{- $user := printf "%s-app" $name }}
+            {{- $secret := printf "%s-credentials" $name }}
+            ---
+            apiVersion: {{ $group }}/v1alpha1
+            kind: {{ if $pg }}Role{{ else }}User{{ end }}
+            metadata:
+              name: {{ $user }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: user
+            spec:
+              providerConfigRef:
+                kind: ProviderConfig
+                name: {{ $target }}
+              {{- if $pg }}
+              forProvider:
+                privileges:
+                  login: true
+              {{- else if $my }}
+              forProvider: {}
+              {{- else }}
+              forProvider:
+                databaseRef:
+                  name: {{ $db }}
+              {{- end }}
+              writeConnectionSecretToRef:
+                name: {{ $secret }}
+            ---
+            apiVersion: {{ $group }}/v1alpha1
+            kind: Database
+            metadata:
+              name: {{ $db }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: database
+            spec:
+              providerConfigRef:
+                kind: ProviderConfig
+                name: {{ $target }}
+              {{- if $pg }}
+              forProvider:
+                owner: {{ $user }}
+              {{- else if $my }}
+              forProvider: {}
+              {{- end }}
+            {{- if and $pg $xr.spec.adminUser }}
+            ---
+            apiVersion: {{ $group }}/v1alpha1
+            kind: Grant
+            metadata:
+              name: {{ $name }}-admin-member
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: admin-member
+            spec:
+              providerConfigRef:
+                kind: ProviderConfig
+                name: {{ $target }}
+              forProvider:
+                role: {{ $xr.spec.adminUser }}
+                memberOfRef:
+                  name: {{ $user }}
+            {{- else if $my }}
+            ---
+            apiVersion: {{ $group }}/v1alpha1
+            kind: Grant
+            metadata:
+              name: {{ $name }}-all
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: grant
+            spec:
+              providerConfigRef:
+                kind: ProviderConfig
+                name: {{ $target }}
+              forProvider:
+                privileges: [ALL]
+                databaseRef:
+                  name: {{ $db }}
+                userRef:
+                  name: {{ $user }}
+            {{- else if eq $e "mssql" }}
+            ---
+            apiVersion: {{ $group }}/v1alpha1
+            kind: Grant
+            metadata:
+              name: {{ $name }}-all
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: grant
+            spec:
+              providerConfigRef:
+                kind: ProviderConfig
+                name: {{ $target }}
+              forProvider:
+                permissions: [CONTROL]
+                databaseRef:
+                  name: {{ $db }}
+                userRef:
+                  name: {{ $user }}
+            {{- end }}
+            ---
+            apiVersion: {{ $xr.apiVersion }}
+            kind: {{ $xr.kind }}
+            status:
+              databaseName: {{ $db }}
+              username: {{ $user }}
+              secretName: {{ $secret }}
+    - step: ready
+      functionRef:
+        name: function-auto-ready

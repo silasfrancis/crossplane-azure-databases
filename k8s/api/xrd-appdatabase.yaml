@@ -9,7 +9,7 @@ spec:
     kind: AppDatabase
     plural: appdatabases
   defaultCompositionRef:
-    name: appdatabase-postgres
+    name: appdatabase
   versions:
     - name: v1alpha1
       served: true
@@ -23,12 +23,14 @@ spec:
               properties:
                 engine:
                   type: string
-                  enum: [postgres]
+                  enum: [postgres, mysql, mssql]
                   default: postgres
                 target:
                   type: string
-                  description: Name of the ProviderConfig (in the request's namespace) for the server to use.
-                  default: local-postgres
+                  description: Name of the ProviderConfig (in the request's namespace) for the server to use. Defaults to local-<engine>.
+                adminUser:
+                  type: string
+                  description: Postgres only. The server's admin role. Set it when that role is not a superuser (Azure), so it becomes a member of the app role before the database is created.
             status:
               type: object
               properties:

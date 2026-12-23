@@ -1,0 +1,7 @@
+# The only place the provider-sql version is set.
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-sql
+spec:
+  package: xpkg.upbound.io/crossplane-contrib/provider-sql:v0.16.2

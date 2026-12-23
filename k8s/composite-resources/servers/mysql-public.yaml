@@ -1,14 +1,14 @@
 apiVersion: db.lefrancis.org/v1alpha1
 kind: DatabaseServer
 metadata:
-  name: lefrancis-pg
+  name: lefrancis-mysql
   namespace: db-lab
 spec:
   crossplane:
     compositionRef:
       name: databaseserver-azure
-  engine: postgres
-  location: CHANGE_ME   # the region of your dbplane resource group, e.g. westeurope
+  engine: mysql
+  location: eastus2
   resourceGroup: dbplane
   access: public
   firewallIP: 51.79.89.151

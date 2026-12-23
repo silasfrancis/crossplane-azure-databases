@@ -1,0 +1,65 @@
+# Field names checked against the installed network CRDs. PrivateDNSZone has no name
+# field, so the Azure zone name comes from the external-name annotation.
+# Flexible servers need a zone name that ends in .postgres.database.azure.com / .mysql.database.azure.com.
+---
+apiVersion: network.azure.m.upbound.io/v1beta1
+kind: PrivateDNSZone
+metadata:
+  name: dbplane-postgres-dns
+  namespace: db-lab
+  annotations:
+    crossplane.io/external-name: dbplane.postgres.database.azure.com
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: azure
+  forProvider:
+    resourceGroupName: dbplane
+---
+apiVersion: network.azure.m.upbound.io/v1beta1
+kind: PrivateDNSZoneVirtualNetworkLink
+metadata:
+  name: dbplane-postgres-dns-link
+  namespace: db-lab
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: azure
+  forProvider:
+    resourceGroupName: dbplane
+    privateDnsZoneNameRef:
+      name: dbplane-postgres-dns
+    virtualNetworkIdRef:
+      name: dbplane-vnet
+    registrationEnabled: false
+---
+apiVersion: network.azure.m.upbound.io/v1beta1
+kind: PrivateDNSZone
+metadata:
+  name: dbplane-mysql-dns
+  namespace: db-lab
+  annotations:
+    crossplane.io/external-name: dbplane.mysql.database.azure.com
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: azure
+  forProvider:
+    resourceGroupName: dbplane
+---
+apiVersion: network.azure.m.upbound.io/v1beta1
+kind: PrivateDNSZoneVirtualNetworkLink
+metadata:
+  name: dbplane-mysql-dns-link
+  namespace: db-lab
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: azure
+  forProvider:
+    resourceGroupName: dbplane
+    privateDnsZoneNameRef:
+      name: dbplane-mysql-dns
+    virtualNetworkIdRef:
+      name: dbplane-vnet
+    registrationEnabled: false

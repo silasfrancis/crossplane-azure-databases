@@ -1,0 +1,14 @@
+# Lets Crossplane create provider-sql ProviderConfigs from the DatabaseServer composition.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: crossplane-compose-sql-providerconfigs
+  labels:
+    rbac.crossplane.io/aggregate-to-crossplane: "true"
+rules:
+  - apiGroups:
+      - postgresql.sql.m.crossplane.io
+      - mysql.sql.m.crossplane.io
+      - mssql.sql.m.crossplane.io
+    resources: [providerconfigs]
+    verbs: ["*"]

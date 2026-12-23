@@ -1,0 +1,39 @@
+# One ProviderConfig per database server. These three point at the databases in
+# k8s/local. Their connection Secrets (local-<engine>-conn: username, password,
+# endpoint, port) are created by `task sql:providerconfig`.
+# Azure servers get their own ProviderConfig, created with the server by the
+# DatabaseServer composition.
+apiVersion: postgresql.sql.m.crossplane.io/v1alpha1
+kind: ProviderConfig
+metadata:
+  name: local-postgres
+  namespace: db-lab
+spec:
+  sslMode: disable
+  credentials:
+    source: PostgreSQLConnectionSecret
+    connectionSecretRef:
+      name: local-postgres-conn
+---
+apiVersion: mysql.sql.m.crossplane.io/v1alpha1
+kind: ProviderConfig
+metadata:
+  name: local-mysql
+  namespace: db-lab
+spec:
+  tls: preferred
+  credentials:
+    source: MySQLConnectionSecret
+    connectionSecretRef:
+      name: local-mysql-conn
+---
+apiVersion: mssql.sql.m.crossplane.io/v1alpha1
+kind: ProviderConfig
+metadata:
+  name: local-mssql
+  namespace: db-lab
+spec:
+  credentials:
+    source: MSSQLConnectionSecret
+    connectionSecretRef:
+      name: local-mssql-conn

@@ -8,7 +8,7 @@ spec:
     compositionRef:
       name: databaseserver-azure
   engine: mssql
-  location: CHANGE_ME   # the region of your dbplane resource group, e.g. westeurope
+  location: eastus2
   resourceGroup: dbplane
   access: public
   firewallIP: 51.79.89.151

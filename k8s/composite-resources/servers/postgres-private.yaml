@@ -1,0 +1,17 @@
+apiVersion: db.lefrancis.org/v1alpha1
+kind: DatabaseServer
+metadata:
+  name: lefrancis-pg-private
+  namespace: db-lab
+spec:
+  crossplane:
+    compositionRef:
+      name: databaseserver-azure
+  engine: postgres
+  location: eastus2
+  resourceGroup: dbplane
+  access: private
+  # Uses the dbplane-postgres-subnet and dbplane-postgres-dns resources from k8s/networking/azure.
+  # To use others: network.subnetRef.name and network.privateDnsZoneRef.name.
+  skuName: B_Standard_B1ms
+  storageGb: 32

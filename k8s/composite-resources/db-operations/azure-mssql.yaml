@@ -1,0 +1,12 @@
+# Needs the public server lefrancis-mssql (servers/mssql-public.yaml) to be Ready.
+apiVersion: db.lefrancis.org/v1alpha1
+kind: AppDatabase
+metadata:
+  name: azure-shop-mssql
+  namespace: db-lab
+spec:
+  crossplane:
+    compositionRef:
+      name: appdatabase
+  engine: mssql
+  target: lefrancis-mssql

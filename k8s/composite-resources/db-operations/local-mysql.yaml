@@ -1,0 +1,11 @@
+apiVersion: db.lefrancis.org/v1alpha1
+kind: AppDatabase
+metadata:
+  name: shop-mysql
+  namespace: db-lab
+spec:
+  crossplane:
+    compositionRef:
+      name: appdatabase
+  engine: mysql
+  target: local-mysql

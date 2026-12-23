@@ -4,7 +4,7 @@ vars:
   CLUSTER: crossplane-db
   CTX: kind-{{.CLUSTER}}
   CROSSPLANE_NS: crossplane-system
-  PG_NS: postgres
+  LOCAL_NS: local-dbs
   LAB_NS: db-lab
 
 tasks:
@@ -52,42 +52,39 @@ tasks:
         --wait --timeout 5m
 
   # Phase 2
-  postgres:deploy:
-    desc: Deploy local Postgres
+  local:secret:
+    desc: Create the admin and connection Secrets for a local database (ENGINE=postgres, mysql or mssql)
+    requires:
+      vars: [ENGINE]
     cmds:
-      - kubectl --context {{.CTX}} apply -f k8s/postgres/namespace.yaml
-      - >-
-        kubectl --context {{.CTX}} -n {{.PG_NS}} get secret postgres-admin ||
-        kubectl --context {{.CTX}} -n {{.PG_NS}} create secret generic postgres-admin
-        --from-literal=username=postgres --from-literal=password="$(openssl rand -hex 16)"
-      - kubectl --context {{.CTX}} apply -f k8s/postgres/service.yaml -f k8s/postgres/statefulset.yaml
-      - kubectl --context {{.CTX}} -n {{.PG_NS}} rollout status statefulset/postgres --timeout=180s
+      - bash scripts/server-secret.sh {{.CTX}} {{.LAB_NS}} {{.ENGINE}} local {{.LOCAL_NS}}
 
-  postgres:destroy:
-    desc: Delete local Postgres and its data
-    prompt: Delete namespace {{.PG_NS}} and all Postgres data?
+  local:deploy:
+    desc: Deploy one local database, after local:secret (ENGINE=postgres, mysql or mssql)
+    requires:
+      vars: [ENGINE]
     cmds:
-      - kubectl --context {{.CTX}} delete namespace {{.PG_NS}} --ignore-not-found
+      - kubectl --context {{.CTX}} apply -f k8s/local/namespace.yaml
+      - kubectl --context {{.CTX}} apply -f k8s/local/{{.ENGINE}}.yaml
+      - kubectl --context {{.CTX}} -n {{.LOCAL_NS}} rollout status statefulset/{{.ENGINE}} --timeout=300s
+
+  local:destroy:
+    desc: Delete the local databases and their data
+    prompt: Delete namespace {{.LOCAL_NS}} and all local database data?
+    cmds:
+      - kubectl --context {{.CTX}} delete namespace {{.LOCAL_NS}} --ignore-not-found
 
   # Phase 3
   sql:install:
     desc: Install provider-sql
     cmds:
-      - kubectl --context {{.CTX}} apply -f k8s/providers/provider-sql/provider.yaml
+      - kubectl --context {{.CTX}} apply -f k8s/providers/sql/provider.yaml
       - kubectl --context {{.CTX}} wait --for=condition=Healthy provider.pkg.crossplane.io/provider-sql --timeout=300s
 
   sql:providerconfig:
-    desc: Connect provider-sql to the local Postgres
+    desc: Create the ProviderConfigs for the local databases
     cmds:
-      - kubectl --context {{.CTX}} apply -f k8s/lab/namespace.yaml
-      - >-
-        kubectl --context {{.CTX}} -n {{.LAB_NS}} get secret local-postgres-conn ||
-        kubectl --context {{.CTX}} -n {{.LAB_NS}} create secret generic local-postgres-conn
-        --from-literal=username=postgres
-        --from-literal=password="$(kubectl --context {{.CTX}} -n {{.PG_NS}} get secret postgres-admin -o jsonpath='{.data.password}' | base64 -d)"
-        --from-literal=endpoint=postgres.{{.PG_NS}}.svc.cluster.local
-        --from-literal=port=5432
-      - kubectl --context {{.CTX}} apply -f k8s/providers/provider-sql/providerconfig-local.yaml
+      - kubectl --context {{.CTX}} apply -f k8s/providers/sql/providerconfigs-local.yaml
 
   # Phase 4
   api:install:
@@ -95,34 +92,35 @@ tasks:
     cmds:
       - kubectl --context {{.CTX}} apply -f k8s/functions/functions.yaml
       - kubectl --context {{.CTX}} wait --for=condition=Healthy function.pkg.crossplane.io --all --timeout=300s
-      - kubectl --context {{.CTX}} apply -f k8s/api/xrd.yaml
+      - kubectl --context {{.CTX}} apply -f k8s/api/xrd-appdatabase.yaml
       - kubectl --context {{.CTX}} wait --for=condition=Established xrd/appdatabases.db.lefrancis.org --timeout=120s
-      - kubectl --context {{.CTX}} apply -f k8s/api/composition-postgres.yaml
+      - kubectl --context {{.CTX}} apply -f k8s/api/composition-appdatabase.yaml
 
   request:apply:
-    desc: Submit the example AppDatabase request
+    desc: Submit a request from k8s/composite-resources/db-operations (FILE=local-postgres)
+    requires:
+      vars: [FILE]
     cmds:
-      - kubectl --context {{.CTX}} apply -f k8s/composite-resources/appdatabase.yaml
+      - kubectl --context {{.CTX}} apply -f k8s/composite-resources/db-operations/{{.FILE}}.yaml
 
   request:status:
-    desc: Show the request, its resources and the credentials Secret
+    desc: Show the requests, their resources and the credentials Secrets
     cmds:
       - kubectl --context {{.CTX}} -n {{.LAB_NS}} get appdatabases.db.lefrancis.org,managed,secrets
 
   request:secret:
-    desc: Show the keys and values in a credentials Secret (SECRET=name)
+    desc: Show the keys and values in a credentials Secret (SECRET=shop-pg-credentials)
+    requires:
+      vars: [SECRET]
     cmds:
-      - kubectl --context {{.CTX}} -n {{.LAB_NS}} get secret {{default "shop-credentials" .SECRET}} -o json | jq '.data | map_values(@base64d)'
+      - kubectl --context {{.CTX}} -n {{.LAB_NS}} get secret {{.SECRET}} -o json | jq '.data | map_values(@base64d)'
 
   request:verify:
-    desc: Log in with the request's own credentials (REQUEST=name SSLMODE=require)
+    desc: Log in with a request's own credentials to prove the user and database exist (REQUEST=shop-pg)
+    requires:
+      vars: [REQUEST]
     cmds:
-      - bash scripts/verify-request.sh {{.CTX}} {{.LAB_NS}} {{default "shop" .REQUEST}} {{default "prefer" .SSLMODE}}
-
-  test:local:
-    desc: Run the local checks against a request (REQUEST=shop)
-    cmds:
-      - bash scripts/test-local.sh {{.CTX}} {{.LAB_NS}} {{default "shop" .REQUEST}}
+      - bash scripts/verify-request.sh {{.CTX}} {{.LAB_NS}} {{.REQUEST}}
 
   # Phase 6
   azure:install:
@@ -141,31 +139,40 @@ tasks:
         | kubectl --context {{.CTX}} apply -f -
       - kubectl --context {{.CTX}} apply -f k8s/providers/azure/providerconfig.yaml
 
+  network:apply:
+    desc: Create the VNet, subnets and private DNS zones for private servers
+    cmds:
+      - kubectl --context {{.CTX}} apply -f k8s/networking/azure/
+
   server:api:
     desc: Install the DatabaseServer API and its Azure composition
     cmds:
-      - kubectl --context {{.CTX}} apply -f k8s/api/xrd-server.yaml
+      - kubectl --context {{.CTX}} apply -f k8s/api/rbac.yaml
+      - kubectl --context {{.CTX}} apply -f k8s/api/xrd-databaseserver.yaml
       - kubectl --context {{.CTX}} wait --for=condition=Established xrd/databaseservers.db.lefrancis.org --timeout=120s
-      - kubectl --context {{.CTX}} apply -f k8s/api/composition-server-azure.yaml
+      - kubectl --context {{.CTX}} apply -f k8s/api/composition-databaseserver.yaml
 
   server:secret:
-    desc: Create the admin password Secret for a server (NAME=lefrancis-pg)
+    desc: Create the admin Secret for a server (NAME=lefrancis-pg ENGINE=postgres)
     requires:
-      vars: [NAME]
+      vars: [NAME, ENGINE]
     cmds:
-      - >-
-        kubectl --context {{.CTX}} -n {{.LAB_NS}} get secret {{.NAME}}-admin ||
-        kubectl --context {{.CTX}} -n {{.LAB_NS}} create secret generic {{.NAME}}-admin
-        --from-literal=password="Aa1-$(openssl rand -hex 16)"
+      - bash scripts/server-secret.sh {{.CTX}} {{.LAB_NS}} {{.ENGINE}} azure {{.NAME}}
 
   server:apply:
-    desc: Submit a server request (ENGINE=postgres, mysql or mssql)
+    desc: Submit a server request from k8s/composite-resources/servers (FILE=postgres-public)
     requires:
-      vars: [ENGINE]
+      vars: [FILE]
     cmds:
-      - kubectl --context {{.CTX}} apply -f k8s/composite-resources/server-{{.ENGINE}}.yaml
+      - kubectl --context {{.CTX}} apply -f k8s/composite-resources/servers/{{.FILE}}.yaml
 
   server:status:
     desc: Show the server requests and their Azure resources
     cmds:
       - kubectl --context {{.CTX}} -n {{.LAB_NS}} get databaseservers.db.lefrancis.org,managed
+
+  # Proof for the README
+  show:
+    desc: Print everything the lab created (for a README screenshot)
+    cmds:
+      - bash scripts/show-all.sh {{.CTX}} {{.LAB_NS}} {{.LOCAL_NS}}

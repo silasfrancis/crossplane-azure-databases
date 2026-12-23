@@ -74,7 +74,7 @@ spec:
                           type: string
                 serverApiVersion:
                   type: string
-                  description: Override the API version of the server resource (default v1beta1, v1beta2 for mysql).
+                  description: Override the API version of the server resource (default v1beta1, the only version the installed v2.8.0 providers serve).
                 firewallApiVersion:
                   type: string
                   description: Override the API version of the firewall rule resource (default v1beta1).
