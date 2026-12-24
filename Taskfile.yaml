@@ -8,7 +8,7 @@ vars:
   LAB_NS: db-lab
 
 tasks:
-  # Scripts (each has its own task)
+  # Setup
   push:
     desc: Push the project to the VM (run on your PC)
     cmds:
@@ -24,7 +24,7 @@ tasks:
     cmds:
       - bash scripts/00-check-prereqs.sh
 
-  # Phase 1
+  # Cluster
   cluster:create:
     desc: Create the kind cluster
     status:
@@ -51,7 +51,7 @@ tasks:
         {{if .CROSSPLANE_VERSION}}--version {{.CROSSPLANE_VERSION}}{{end}}
         --wait --timeout 5m
 
-  # Phase 2
+  # Local databases
   local:secret:
     desc: Create the admin and connection Secrets for a local database (ENGINE=postgres, mysql or mssql)
     requires:
@@ -74,7 +74,7 @@ tasks:
     cmds:
       - kubectl --context {{.CTX}} delete namespace {{.LOCAL_NS}} --ignore-not-found
 
-  # Phase 3
+  # provider-sql
   sql:install:
     desc: Install provider-sql
     cmds:
@@ -86,15 +86,15 @@ tasks:
     cmds:
       - kubectl --context {{.CTX}} apply -f k8s/providers/sql/providerconfigs-local.yaml
 
-  # Phase 4
+  # AppDatabase API and requests
   api:install:
     desc: Install the functions, the AppDatabase API and its composition
     cmds:
       - kubectl --context {{.CTX}} apply -f k8s/functions/functions.yaml
       - kubectl --context {{.CTX}} wait --for=condition=Healthy function.pkg.crossplane.io --all --timeout=300s
-      - kubectl --context {{.CTX}} apply -f k8s/api/xrd-appdatabase.yaml
+      - kubectl --context {{.CTX}} apply -f k8s/xrds/appdatabase.yaml
       - kubectl --context {{.CTX}} wait --for=condition=Established xrd/appdatabases.db.lefrancis.org --timeout=120s
-      - kubectl --context {{.CTX}} apply -f k8s/api/composition-appdatabase.yaml
+      - kubectl --context {{.CTX}} apply -f k8s/compositions/appdatabase.yaml
 
   request:apply:
     desc: Submit a request from k8s/composite-resources/db-operations (FILE=local-postgres)
@@ -122,7 +122,7 @@ tasks:
     cmds:
       - bash scripts/verify-request.sh {{.CTX}} {{.LAB_NS}} {{.REQUEST}}
 
-  # Phase 6
+  # Azure servers
   azure:install:
     desc: Install the Azure PostgreSQL, MySQL, SQL and network providers
     cmds:
@@ -147,10 +147,10 @@ tasks:
   server:api:
     desc: Install the DatabaseServer API and its Azure composition
     cmds:
-      - kubectl --context {{.CTX}} apply -f k8s/api/rbac.yaml
-      - kubectl --context {{.CTX}} apply -f k8s/api/xrd-databaseserver.yaml
+      - kubectl --context {{.CTX}} apply -f k8s/compositions/rbac.yaml
+      - kubectl --context {{.CTX}} apply -f k8s/xrds/databaseserver.yaml
       - kubectl --context {{.CTX}} wait --for=condition=Established xrd/databaseservers.db.lefrancis.org --timeout=120s
-      - kubectl --context {{.CTX}} apply -f k8s/api/composition-databaseserver.yaml
+      - kubectl --context {{.CTX}} apply -f k8s/compositions/databaseserver.yaml
 
   server:secret:
     desc: Create the admin Secret for a server (NAME=lefrancis-pg ENGINE=postgres)
@@ -171,8 +171,20 @@ tasks:
     cmds:
       - kubectl --context {{.CTX}} -n {{.LAB_NS}} get databaseservers.db.lefrancis.org,managed
 
-  # Proof for the README
+  # Overview
   show:
-    desc: Print everything the lab created (for a README screenshot)
+    desc: Print everything the lab created
     cmds:
       - bash scripts/show-all.sh {{.CTX}} {{.LAB_NS}} {{.LOCAL_NS}}
+
+  # Teardown
+  destroy:
+    desc: Delete the Azure servers, the local databases and the kind cluster
+    prompt: Delete every lab resource, including the Azure servers, and the kind cluster {{.CLUSTER}}?
+    cmds:
+      - cmd: kubectl --context {{.CTX}} -n {{.LAB_NS}} delete appdatabases.db.lefrancis.org,databaseservers.db.lefrancis.org --all --ignore-not-found --timeout=30m
+        ignore_error: true
+      - cmd: kubectl --context {{.CTX}} delete -f k8s/networking/azure/ --ignore-not-found --timeout=30m
+        ignore_error: true
+      - kubectl --context {{.CTX}} delete namespace {{.LAB_NS}} {{.LOCAL_NS}} --ignore-not-found --timeout=10m
+      - kind delete cluster --name {{.CLUSTER}}

@@ -4,7 +4,7 @@
 #   postgres: Role + Database (owner = the role)
 #   mysql   : Database + User + Grant
 #   mssql   : Database + User + Grant
-# Names inside the server come from metadata.name.
+# Names inside the server come from xr's metadata.name.
 apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
 metadata:
