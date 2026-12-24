@@ -13,7 +13,11 @@ metadata:
 spec:
   engine: postgres
   location: eastus2
+  resourceGroup: dbplane
+  access: public
   firewallIP: 203.0.113.10
+  skuName: B_Standard_B1ms
+  storageGb: 32
 ```
 
 ```yaml
@@ -79,6 +83,9 @@ Do this once.
 **1. Resource group and providers.** Pick a region and keep it for every file in this repo. The examples use `dbplane` and `eastus2`.
 
 ```bash
+az login
+az account set --subscription "<subscription-id>"
+
 az group create --name dbplane --location eastus2
 for ns in Microsoft.DBforPostgreSQL Microsoft.DBforMySQL Microsoft.Sql Microsoft.Network; do
   az provider register --namespace $ns
@@ -107,7 +114,43 @@ az ad sp create-for-rbac --name crossplane-dbplane --role Contributor \
 
 ## Getting started
 
-Run everything from the repo root on the Linux machine.
+You can run the lab entirely on your Linux machine or use a remote VM as the machine that runs the cluster.
+
+**Choose where to run the lab:**
+
+- **Host machine:** Clone the repository and run all commands directly on your Linux machine.
+- **Remote VM:** From your PC, push the repository to a VM configured in your SSH config, then run the setup and testing commands on that VM.
+
+To use a remote VM, run this from your PC:
+
+```bash
+task push
+```
+
+By default, this uses the SSH host alias `oracle-vm` and copies the repository to `~/crossplane-database` on the VM. You can override both:
+
+```bash
+VM_HOST=oracle-vm VM_DIR=crossplane-database task push
+```
+
+If Task is not installed on your PC, you can run the script directly:
+
+```bash
+VM_HOST=oracle-vm VM_DIR=crossplane-database bash scripts/push-to-vm.sh
+```
+
+Connect to the VM and enter the project directory:
+
+```bash
+ssh oracle-vm
+cd crossplane-database
+```
+
+`task push` syncs project files, including deletions, but excludes `.git/` and `secrets/`. For Azure, create `secrets/credentials.json` on the host or VM. 
+
+> **Note:** To transfer host-created credentials with `task push`, temporarily remove `secrets/` from `.pushignore` before pushing, then add it back. This prevents subsequent pushes from deleting the credentials on the VM.
+
+Continue with the following steps on the machine where you want to run the cluster.
 
 **1. Tools and cluster**
 
@@ -213,15 +256,9 @@ PostgreSQL creates a Role and a Database owned by it. MySQL and SQL Server creat
 
 ## Private servers
 
-Set `access: private` on a PostgreSQL or MySQL server to put it inside a VNet with no public access. Run `task network:apply` first to create the VNet, one delegated subnet per engine and the private DNS zones. A private server uses those by their default names, or any others through the `network` fields. SQL Server only has public access switched off, with no VNet resources.
+Set `access: private` on a PostgreSQL or MySQL server to place it inside a VNet with no public access. Run `task network:apply` first to create the VNet, a delegated subnet for each engine, and the private DNS zones. Private servers use these resources by default, or you can specify alternatives through the `network` fields. SQL Server only has public access disabled; it does not use VNet resources.
 
-A private server cannot be reached from outside its VNet, so the cluster cannot create databases on it. Private servers are for provisioning and deleting only.
-
-## Limitations
-
-- PostgreSQL lets every role connect to every database by default. A user created here can open other databases on the same server, although it owns only its own.
-- The SQL Server database is created with a plain `CREATE DATABASE`, so its service tier is whatever Azure chooses by default.
-- Azure server connections exist only for public servers, and only while the server exists.
+A private server can only be reached from within its VNet. The host or VM running the cluster must therefore have network access to that VNet for the cluster to create databases on it. Otherwise, you can only provision and delete the server.
 
 ## Result
 
@@ -229,6 +266,3 @@ A private server cannot be reached from outside its VNet, so the cluster cannot 
 
 ![Output of task show](images/db-servers-and-databases.png)
 
-## Working from another machine
-
-If you edit on a PC and run the cluster on a VM, `task push` copies the project over SSH with rsync. It uses the SSH host alias `ovh-vm` by default. Set `VM_HOST` and `VM_DIR` to use another one. Files in `.pushignore` are never copied.
