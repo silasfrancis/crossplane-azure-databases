@@ -2,7 +2,7 @@
 # the few fields that differ. metadata.name becomes the server name (and DNS name),
 # so it must be unique across Azure. The admin password comes from the Secret
 # "<name>-admin" (key password), created by `task server:secret`.
-#   public : one firewall rule for spec.firewallIP, nothing allows all addresses,
+#   public : one firewall rule per address in spec.firewallIPs, nothing allows all addresses,
 #            and a provider-sql ProviderConfig named like the server, so an
 #            AppDatabase can use the server with target: <name>. It reads the
 #            Secret <name>-admin (username, password, endpoint, port).
@@ -93,14 +93,15 @@ spec:
                 {{- end }}
                 {{- end }}
             {{- if $public }}
+            {{- range $ip := $xr.spec.firewallIPs }}
             ---
             apiVersion: {{ $group }}/{{ $fwVer }}
             kind: {{ $fwKind }}
             metadata:
-              name: {{ $name }}-vm
+              name: {{ $name }}-fw-{{ replace "." "-" $ip }}
               namespace: {{ $ns }}
               annotations:
-                gotemplating.fn.crossplane.io/composition-resource-name: firewall
+                gotemplating.fn.crossplane.io/composition-resource-name: firewall-{{ replace "." "-" $ip }}
             spec:
               providerConfigRef:
                 kind: ProviderConfig
@@ -114,8 +115,9 @@ spec:
                 serverIdRef:
                   name: {{ $name }}
                 {{- end }}
-                startIpAddress: {{ $xr.spec.firewallIP }}
-                endIpAddress: {{ $xr.spec.firewallIP }}
+                startIpAddress: {{ $ip }}
+                endIpAddress: {{ $ip }}
+            {{- end }}
             ---
             apiVersion: {{ $sqlGroup }}/v1alpha1
             kind: ProviderConfig

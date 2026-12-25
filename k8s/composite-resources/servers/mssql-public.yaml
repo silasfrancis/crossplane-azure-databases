@@ -11,4 +11,5 @@ spec:
   location: eastus2
   resourceGroup: dbplane
   access: public
-  firewallIP: 51.79.89.151
+  firewallIPs:
+    - 51.79.89.151

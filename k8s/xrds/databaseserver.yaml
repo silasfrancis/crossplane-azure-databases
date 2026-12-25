@@ -22,8 +22,8 @@ spec:
               type: object
               required: [engine, location]
               x-kubernetes-validations:
-                - rule: "(has(self.access) && self.access == 'private') || has(self.firewallIP)"
-                  message: firewallIP is required when access is public
+                - rule: "(has(self.access) && self.access == 'private') || (has(self.firewallIPs) && size(self.firewallIPs) > 0)"
+                  message: firewallIPs needs at least one address when access is public
               properties:
                 engine:
                   type: string
@@ -39,11 +39,14 @@ spec:
                   type: string
                   enum: [public, private]
                   default: public
-                  description: public uses one firewall rule for firewallIP. private needs the networking resources (postgres, mysql) or only turns public access off (mssql).
-                firewallIP:
-                  type: string
-                  pattern: '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
-                  description: The one public IP allowed through the firewall. Required when access is public.
+                  description: public creates one firewall rule per address in firewallIPs. private needs the networking resources (postgres, mysql) or only turns public access off (mssql).
+                firewallIPs:
+                  type: array
+                  x-kubernetes-list-type: set
+                  description: The public IP addresses allowed through the firewall, one rule each. Required when access is public.
+                  items:
+                    type: string
+                    pattern: '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
                 skuName:
                   type: string
                   default: B_Standard_B1ms

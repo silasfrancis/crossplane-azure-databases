@@ -1,6 +1,6 @@
 # Databases on Azure with Crossplane
 
-Two small Kubernetes APIs that turn a few lines of YAML into working databases.
+Two self-service Kubernetes APIs that turn a few lines of YAML into working databases.
 
 A **DatabaseServer** request creates an Azure PostgreSQL, MySQL or SQL Server server. An **AppDatabase** request creates a database, an application user and a Secret with the login details, on any server the cluster can reach, in Azure or in the cluster itself.
 
@@ -14,10 +14,12 @@ spec:
   engine: postgres
   location: eastus2
   resourceGroup: dbplane
-  access: public
-  firewallIP: 203.0.113.10
-  skuName: B_Standard_B1ms
-  storageGb: 32
+  access: public # public or private
+  firewallIPs:  # for public access only
+    - 203.0.113.10
+    - 198.51.100.7
+  skuName: <YOUR_SKU_NAME>
+  storageGb: <YOUR_STORAGE_GB>
 ```
 
 ```yaml
@@ -148,7 +150,7 @@ cd crossplane-database
 
 `task push` syncs project files, including deletions, but excludes `.git/` and `secrets/`. For Azure, create `secrets/credentials.json` on the host or VM. 
 
-> **Note:** To transfer host-created credentials with `task push`, temporarily remove `secrets/` from `.pushignore` before pushing, then add it back. This prevents subsequent pushes from deleting the credentials on the VM.
+> **Note:** To transfer host-created credentials with `task push`, temporarily remove `secrets/` from `.pushignore` before pushing, then add it back. This ensures subsequent pushes won't delete the credentials on the VM, even if the local `secrets/` directory is removed.
 
 Continue with the following steps on the machine where you want to run the cluster.
 
@@ -180,7 +182,9 @@ task server:api
 
 **4. Create a server**
 
-Open `k8s/composite-resources/servers/postgres-public.yaml` and set `location` to your region and `firewallIP` to the public IP of the machine running the cluster (`curl -s https://api.ipify.org`). The server name becomes its public Azure address, `<name>.postgres.database.azure.com`, which has to be unique across all of Azure, so change `lefrancis-pg` if Azure rejects it.
+Open `k8s/composite-resources/servers/postgres-public.yaml` and set location to your region and firewallIPs to the public IP of the machine running the cluster (curl -s https://api.ipify.org). Add more addresses to the list to allow them too. 
+
+The server name becomes its public Azure address, `<name>.postgres.database.azure.com`, which has to be unique across all of Azure, so change `lefrancis-pg` if Azure rejects it.
 
 ```bash
 task server:secret NAME=lefrancis-pg ENGINE=postgres
@@ -202,7 +206,7 @@ task request:secret SECRET=azure-shop-pg-credentials
 
 **6. Local databases, optional**
 
-These run in the cluster, so they cost nothing and need no Azure account.
+These run locally in the cluster, so they incur no Azure database charges and don't require an Azure account.
 
 ```bash
 task local:secret ENGINE=postgres
@@ -238,7 +242,7 @@ This deletes the requests first and waits, so Azure removes the servers, then de
 | `location` | | Azure region |
 | `resourceGroup` | `dbplane` | |
 | `access` | `public` | `public` or `private` |
-| `firewallIP` | | the one IP allowed in, required when public |
+| `firewallIPs` | | list of IPs allowed in one firewall rule, required when public |
 | `skuName` | `B_Standard_B1ms` | PostgreSQL and MySQL |
 | `storageGb` | `32` | PostgreSQL and MySQL |
 | `network.subnetRef`, `network.privateDnsZoneRef` | `dbplane-<engine>-subnet`, `dbplane-<engine>-dns` | private servers, `name` and optional `namespace` of the Crossplane resource |
