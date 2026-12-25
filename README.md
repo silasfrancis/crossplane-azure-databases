@@ -13,13 +13,9 @@ metadata:
 spec:
   engine: postgres
   location: eastus2
-  resourceGroup: dbplane
-  access: public # public or private
-  firewallIPs:  # for public access only
+  firewallIPs:
     - 203.0.113.10
     - 198.51.100.7
-  skuName: <YOUR_SKU_NAME>
-  storageGb: <YOUR_STORAGE_GB>
 ```
 
 ```yaml
@@ -76,6 +72,7 @@ k8s/
 
 - A Linux machine with enough memory for kind and the databases you run. The local SQL Server alone needs 2 GB and an amd64 CPU.
 - An Azure subscription.
+- The Azure CLI, for the one-time Azure setup. Azure Cloud Shell works too.
 - `sudo` access, to install Docker and the command line tools.
 
 ## Azure setup
@@ -116,43 +113,41 @@ az ad sp create-for-rbac --name crossplane-dbplane --role Contributor \
 
 ## Getting started
 
-You can run the lab entirely on your Linux machine or use a remote VM as the machine that runs the cluster.
+You can run the lab on your Linux machine or on a remote VM.
 
-**Choose where to run the lab:**
+**Host machine:** clone the repository and run every command below in it.
 
-- **Host machine:** Clone the repository and run all commands directly on your Linux machine.
-- **Remote VM:** From your PC, push the repository to a VM configured in your SSH config, then run the setup and testing commands on that VM.
-
-To use a remote VM, run this from your PC:
+**Remote VM:** from your PC, push the repository to a VM that is in your SSH config, copy the credentials file across once, and run the commands below on the VM.
 
 ```bash
 task push
 ```
 
-By default, this uses the SSH host alias `oracle-vm` and copies the repository to `~/crossplane-database` on the VM. You can override both:
+By default this uses the SSH host alias `oracle-vm` and copies the repository to `~/crossplane-database` on the VM. You can override both. Replace `<VM_HOST>` and `<VM_DIR>` here and in every command below with your own SSH host alias and directory name:
 
 ```bash
-VM_HOST=oracle-vm VM_DIR=crossplane-database task push
+VM_HOST=<VM_HOST> VM_DIR=<VM_DIR> task push
 ```
 
-If Task is not installed on your PC, you can run the script directly:
+If Task is not installed on your PC, run the script directly with the same variables:
 
 ```bash
-VM_HOST=oracle-vm VM_DIR=crossplane-database bash scripts/push-to-vm.sh
+VM_HOST=<VM_HOST> VM_DIR=<VM_DIR> bash scripts/push-to-vm.sh
 ```
 
-Connect to the VM and enter the project directory:
+`task push` mirrors the project files, including deletions, and skips `.git/` and everything in `.pushignore`, which includes `secrets/`. Copy the Azure credentials file to the VM once, and later pushes leave it alone:
 
 ```bash
-ssh oracle-vm
-cd crossplane-database
+ssh <VM_HOST> 'mkdir -p <VM_DIR>/secrets'
+scp secrets/credentials.json <VM_HOST>:<VM_DIR>/secrets/
 ```
 
-`task push` syncs project files, including deletions, but excludes `.git/` and `secrets/`. For Azure, create `secrets/credentials.json` on the host or VM. 
+Then connect to the VM and enter the project directory:
 
-> **Note:** To transfer host-created credentials with `task push`, temporarily remove `secrets/` from `.pushignore` before pushing, then add it back. This ensures subsequent pushes won't delete the credentials on the VM, even if the local `secrets/` directory is removed.
-
-Continue with the following steps on the machine where you want to run the cluster.
+```bash
+ssh <VM_HOST>
+cd <VM_DIR>
+```
 
 **1. Tools and cluster**
 
@@ -182,7 +177,13 @@ task server:api
 
 **4. Create a server**
 
-Open `k8s/composite-resources/servers/postgres-public.yaml` and set location to your region and firewallIPs to the public IP of the machine running the cluster (curl -s https://api.ipify.org). Add more addresses to the list to allow them too. 
+Open `k8s/composite-resources/servers/postgres-public.yaml`. Set `location` to your region and `firewallIPs` to the public IP of the machine running the cluster, which this prints:
+
+```bash
+curl -s https://api.ipify.org
+```
+
+Add more addresses to the list to allow them too.
 
 The server name becomes its public Azure address, `<name>.postgres.database.azure.com`, which has to be unique across all of Azure, so change `lefrancis-pg` if Azure rejects it.
 
@@ -196,6 +197,8 @@ The server takes a few minutes to become Ready. MySQL and SQL Server work the sa
 
 **5. Create a database on it**
 
+Wait until `task server:status` shows the server as Ready, then:
+
 ```bash
 task request:apply FILE=azure-postgres
 task request:verify REQUEST=azure-shop-pg
@@ -206,7 +209,7 @@ task request:secret SECRET=azure-shop-pg-credentials
 
 **6. Local databases, optional**
 
-These run locally in the cluster, so they incur no Azure database charges and don't require an Azure account.
+These run in the cluster, so they incur no Azure database charges and don't require an Azure account.
 
 ```bash
 task local:secret ENGINE=postgres
@@ -242,7 +245,7 @@ This deletes the requests first and waits, so Azure removes the servers, then de
 | `location` | | Azure region |
 | `resourceGroup` | `dbplane` | |
 | `access` | `public` | `public` or `private` |
-| `firewallIPs` | | list of IPs allowed in one firewall rule, required when public |
+| `firewallIPs` | | IPs allowed in, one firewall rule each, required when public |
 | `skuName` | `B_Standard_B1ms` | PostgreSQL and MySQL |
 | `storageGb` | `32` | PostgreSQL and MySQL |
 | `network.subnetRef`, `network.privateDnsZoneRef` | `dbplane-<engine>-subnet`, `dbplane-<engine>-dns` | private servers, `name` and optional `namespace` of the Crossplane resource |
@@ -260,7 +263,7 @@ PostgreSQL creates a Role and a Database owned by it. MySQL and SQL Server creat
 
 ## Private servers
 
-Set `access: private` on a PostgreSQL or MySQL server to place it inside a VNet with no public access. Run `task network:apply` first to create the VNet, a delegated subnet for each engine, and the private DNS zones. Private servers use these resources by default, or you can specify alternatives through the `network` fields. SQL Server only has public access disabled; it does not use VNet resources.
+Set `access: private` on a PostgreSQL or MySQL server to place it inside a VNet with no public access. Run `task network:apply` first to create the VNet, a delegated subnet for each engine, and the private DNS zones. Set `location` in `k8s/networking/azure/vnet.yaml` to the same region as the servers. Private servers use these resources by default, or you can specify alternatives through the `network` fields. SQL Server only has public access disabled; it does not use VNet resources.
 
 A private server can only be reached from within its VNet. The host or VM running the cluster must therefore have network access to that VNet for the cluster to create databases on it. Otherwise, you can only provision and delete the server.
 
@@ -269,4 +272,3 @@ A private server can only be reached from within its VNet. The host or VM runnin
 `task show` after a full run: the local databases, the connections to every server, the Azure servers and the databases created on them.
 
 ![Output of task show](images/db-servers-and-databases.png)
-
